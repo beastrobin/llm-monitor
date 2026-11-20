@@ -1614,11 +1614,19 @@ tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, var(--panel
     bottom: 16px;
     max-width: none;
   }
-  /* 这个宽度上折叠标题只留名字和"N 个槽空闲"：那几枚 chips 挤不进一行就竖着叠成
+  /* 这个宽度上折叠标题只有一行高：那几枚均值 chips 挤不进一行就竖着叠成
      四行，标题比它下面的一个槽还高（602px 实测），而说的全是别处已经说过的话——
      累计均值/prefill 均值就是上面那两张卡显示的值（带 ≈ 的那个），处理中就是英雄区
-     的状态灯，"上次"就是英雄区那句。展开之后每个槽自己就是数据。宽窗里照旧全给。 */
-  .slot-fold .slot-live { display: none; }
+     的状态灯。唯独"上次 1,061 tok @ 225.6 t/s"这一句留着：引擎空闲时逐槽读数是干净的 0，
+     整块 slot 明细能说的只有它——它来自引擎自己的请求日志（2026-11-21 反馈"槽信息都是 0"）。
+     展开之后每个槽自己就是数据；宽窗里照旧全给。 */
+  .slot-fold .slot-live .kv-item { display: none; }
+  .slot-fold .slot-live .kv-note {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
   /* 槽行的密度。宽窗里一张卡是"血条 + 名字 + 值"三段，六个字段两列三行，一个槽约
      170px —— 引擎开到 4 个槽就是两屏多（2026-11-21 要求：窗口收到 600px 也要尽量多看，
      最多 4 个槽）。这里把每条血条收掉（身份牌那张只留 slot 编号和引擎状态，值照旧写在
@@ -1635,6 +1643,10 @@ tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, var(--panel
   .slot-cards .card-value { font-size: 13px; }
   .slot-row.idle .card.no-value:not(.has-tag) { display: none; }
   .slot-row.idle .card.has-tag.no-value .card-meta-row { display: none; }
+  /* 空闲槽只留"0 tok"这一格。0.0% 是同一个数的另一种写法（0 ÷ 524288），两格并排
+     看着像整块都是 0，其实信息只有一条：这个槽没给下一轮留前缀。忙起来的槽两格都回
+     来，因为那时 0 tok 和 0.0% 之外还有别的数在它旁边。 */
+  .slot-row.idle .card[data-card="ratio"] { display: none; }
   .slot-rows { gap: 6px; }
   .slot-row + .slot-row { padding-top: 6px; }
 }
