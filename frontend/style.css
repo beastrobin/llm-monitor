@@ -2307,3 +2307,7 @@ body {
   #history-info table, #history-info .stat-grid { font-size: 11px; }
   #history-info .stat-note { font-size: 10px; }
 }
+
+/* PCIe 掉速标记：显卡在传输、链路却仍低于额定档位时，行首那串转琥珀色。
+   选择器比尾部 re-style 里的 .sys-meta 更具体，追加即生效，不必回改原规则。 */
+.sys-meta.warn { color: var(--warn); font-weight: 600; }

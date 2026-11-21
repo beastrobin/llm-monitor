@@ -336,6 +336,16 @@
     /* system block, one row per card (2026-11-03) */
     '整机': 'Whole box', 'CPU、内存与全部显卡': 'CPU, RAM & all GPUs',
     '线程': ' threads', '内存 ': 'RAM ',
+    /* the per-card PCIe tile: live negotiation vs the slot's rated width */
+    'PCIe 链路当前 ': 'PCIe link ',
+    '——显卡在用还低于额定，就是掉速':
+      ' \u2014 below rated while transferring, i.e. a real link drop.',
+    '——空闲时链路停在低功耗档位，属正常':
+      ' \u2014 links park at a low-power width when idle, which is normal.',
+    '，与额定一致': ', at rated width',
+    'PCIe 链路 ': 'PCIe link ',
+    ' 额定 ': ' / rated ',
+    '额定': 'rated',
     '显卡总功耗': 'Total GPU power',
     '全部显卡的实时功耗之和，上限也逐卡相加。双卡并行推理时只有这里代表整机真实负载：':
       'Live draw summed over every card, ceilings added too. On a two-card box this is the only figure that reads as real load:',

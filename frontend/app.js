@@ -2049,19 +2049,46 @@ function shortGpuName(name) {
     .replace(/\s+Laptop GPU$/i, ' Laptop');
 }
 
-// Which slot the card sits in, taken from nvidia-smi's *max* columns.  The
-// current pair cannot answer that: an idle card parks its link at gen1 x4 and
-// only widens while transferring, so GPU1 would read as a crippled slot until
-// something wakes it up.  A driver that reports neither leaves the tile with
-// two lines instead of three.
-function pcieText(card) {
-  const gen = firstNumber(card.pcie_gen_max);
-  const width = firstNumber(card.pcie_width_max);
-  if (gen === null && width === null) return '';
-  const parts = [];
-  if (gen !== null) parts.push('PCIe ' + num(gen, 0) + '.0');
-  if (width !== null) parts.push('×' + num(width, 0));
-  return parts.join(' ');
+// Which slot the card sits in, and how wide the link actually is this second.
+// nvidia-smi answers both: the *max* pair is the slot's rated width, the
+// *current* pair is the live negotiation.  The tile used to print only the
+// rated pair, which hid the one thing worth catching -- a card that negotiates
+// 4.0 ×4 against a 4.0 ×16 slot never recovers its width no matter how hard it
+// works.  An idle card parks at gen1 ×4 on purpose, so a low current reading
+// alone is not a fault: it only becomes one when the card is transferring and
+// still below rated, which is when the tile turns amber and grows a ⚠.
+function pcieLink(card) {
+  const genMax = firstNumber(card.pcie_gen_max);
+  const widthMax = firstNumber(card.pcie_width_max);
+  const genNow = firstNumber(card.pcie_gen);
+  const widthNow = firstNumber(card.pcie_width);
+  const link = function (gen, width) {
+    const parts = [];
+    if (gen !== null) parts.push(num(gen, 0) + '.0');
+    if (width !== null) parts.push('×' + num(width, 0));
+    return parts.join(' ');
+  };
+  const now = link(genNow, widthNow);
+  const rated = link(genMax, widthMax);
+  if (!now && !rated) return { text: '', warn: false, tip: '' };
+  if (!now) return { text: 'PCIe ' + rated, warn: false, tip: '' };
+  const below = (genNow !== null && genMax !== null && genNow < genMax) ||
+    (widthNow !== null && widthMax !== null && widthNow < widthMax);
+  const busy = firstNumber(card.util_pct) > 0;
+  if (!below) {
+    return {
+      text: 'PCIe ' + now,
+      warn: false,
+      tip: 'PCIe 链路 ' + now + (rated ? '，与额定一致' : ''),
+    };
+  }
+  return {
+    text: (busy ? '⚠ ' : '') + 'PCIe ' + now + ' 额定 ' + rated,
+    warn: busy,
+    tip: 'PCIe 链路当前 ' + now + '，额定 ' + rated + (busy
+      ? '——显卡在用还低于额定，就是掉速'
+      : '——空闲时链路停在低功耗档位，属正常'),
+  };
 }
 
 // The identity tile beside a row.  Only the multi-card layout draws one: the
@@ -2087,11 +2114,15 @@ function sysRowHead(kind, card, index, host) {
       meta: meta.join(' · '),
     };
   }
+  const pcie = pcieLink(card || {});
   return {
     tag: 'GPU' + index,
     name: shortGpuName(card && card.name),
-    title: (card && card.name) || '',
-    meta: pcieText(card || {}),
+    title: [(card && card.name) || '', pcie.tip].filter(Boolean).join('\n'),
+    meta: pcie.text,
+    // Only the colour flag: the text already says 当前/额定, the class is what
+    // makes a degraded link findable at a glance from across the room.
+    metaWarn: pcie.warn,
   };
 }
 
@@ -2127,7 +2158,9 @@ function sysRowMarkup(row) {
         '<span class="sys-name"' + (row.head.title
           ? ' title="' + esc(row.head.title) + '"' : '') + '>' +
           esc(row.head.name) + '</span>' +
-        (row.head.meta ? '<span class="sys-meta">' + esc(row.head.meta) + '</span>' : '') +
+        (row.head.meta ? '<span class="sys-meta' +
+          (row.head.metaWarn ? ' warn' : '') + '">' +
+          esc(row.head.meta) + '</span>' : '') +
       '</div>'
     : '';
   return '<div class="sys-row' + (head ? ' has-id' : '') +
