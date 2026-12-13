@@ -481,6 +481,19 @@
     '估算': 'est.',
     '实测 · 今日 ': 'measured · today ', '实测 · 今日暂无': 'measured · nothing today',
     'CPU 估算 + 平台 ': 'CPU est. + platform ',
+    /* v1.33: CPU package power is a measurement (CpuTempProbe RAPL); the
+       estimate line and the platform residual say which they are. */
+    'CPU 功率': 'CPU power',
+    '实测 · RAPL 探头': 'measured · RAPL probe',
+    '探头无新读数 · 整机退回估算':
+      'no fresh probe reading · machine falls back to estimate',
+    '探头未上报 · 整机退回估算':
+      'probe not reporting · machine falls back to estimate',
+    'GPU+CPU 实测 + 平台残差估算 ': 'GPU+CPU measured + platform residual est. ',
+    'CPU 封装实测功耗，来自 CpuTempProbe 探头（LibreHardwareMonitor DLL 直读，5 秒一轮），与温度线同文件同 10 秒闸。读数超过 10 秒未更新时显示 —，整机功率退回负载曲线估算。':
+      'Measured CPU package power from the CpuTempProbe (LibreHardwareMonitor DLL read, 5 s cycle), same file and 10 s gate as the temperature line. Older than 10 s shows — and the machine watts fall back to the load-curve estimate.',
+    'GPU 实测 + CPU 项 + 平台残差。CPU 项探头新鲜时为实测，否则为负载曲线估算；平台残差（主板/内存/风扇/水冷）本平台不可测，恒为估算。':
+      'GPU measured + CPU term + platform residual. The CPU term is measured while the probe is fresh, otherwise a load-curve estimate; the platform residual (board/memory/fans/AIO) is not measurable on this platform and is always an estimate.',
     '按电源效率 ': 'at PSU efficiency ',
     '电价假设 ': 'price assumed ', '元/kWh': 'CNY/kWh',
     'GPU 实测': 'GPU measured', '整机估算': 'machine est.',
@@ -499,10 +512,8 @@
     '本日含无小时数据的电量，按一口价补算': 'includes pre-TOU energy billed at the flat price',
     '带＊的日期含无小时数据的电量，该部分按一口价 ': '(* the marked dates include pre-TOU energy priced flat at ',
     ' 元/kWh 补算。': ' CNY/kWh.)',
-    '把每 2 秒采样的功率积分成电量。GPU 瓦数是 nvidia-smi 实测；『整机』『墙插』『电费』是估算——Windows 上没有 Linux RAPL 那套逐核功耗遥测，CPU 瓦按占用率线性模型估（15 W 空闲 + 最高 65 W），平台（主板/内存/SSD/风扇）记固定 130 W，电源效率按 90% 折算到墙插。电费按 config（stats.tou）的峰谷价逐小时积分；启用峰谷之前记的账没有小时拆分，按一口价 0.60 元/kWh 兜底并在表里标＊。能耗只覆盖工作台在采样的小时（明细表里有每天采样时长），机器关机或面板没跑的时间不计。':
-      'Watts are integrated every 2 s sample. GPU watts are measured by nvidia-smi; machine, wall and cost are estimates — Windows has no RAPL-style per-core power telemetry, so CPU watts use a flat load model (15 W idle + up to 65 W), the platform (board/RAM/SSD/fans) is a fixed 130 W, and the PSU is assumed 90 % efficient. Cost is billed hour by hour against the peak/valley schedule in config (stats.tou); days booked before TOU started have no hourly split and fall back to a flat 0.60 CNY/kWh, marked ＊ in the table. Energy covers only the hours this dashboard was sampling (see the Sampled column); shutdown and idle time with the panel off are not booked.',
-    '把每 2 秒采样的功率积分成电量。GPU 瓦数是 nvidia-smi 实测；『整机』『墙插』『电费』是估算——Windows 上没有 Linux RAPL 那套逐核功耗遥测，CPU 瓦按占用率线性模型估（15 W 空闲 + 最高 65 W），平台（主板/内存/SSD/风扇）记固定 130 W，电源效率按 90% 折算到墙插，电价按 0.60 元/kWh 假设。能耗只覆盖工作台在采样的小时（明细表里有每天采样时长），机器关机或面板没跑的时间不计。':
-      'Watts are integrated every 2 s sample. GPU watts are measured by nvidia-smi; machine, wall and cost are estimates — Windows has no RAPL-style per-core power telemetry, so CPU watts use a flat load model (15 W idle + up to 65 W), the platform (board/RAM/SSD/fans) is a fixed 130 W, the PSU is assumed 90 % efficient and the tariff is an assumed 0.60 CNY/kWh. Energy covers only the hours this dashboard was sampling (see the Sampled column); shutdown and idle time with the panel off are not booked.',
+    '把每 2 秒采样的功率积分成电量。GPU 瓦数 nvidia-smi 实测，CPU 封装瓦数 CpuTempProbe 实测（RAPL，与温度线同 10 秒闸）；平台残差（主板/内存/风扇/水冷）本平台不可测，记固定 130 W，电源效率按 90% 折算到墙插。探头停或读数超 10 秒未更新时，CPU 退回按占用率线性估算（15 W 空闲 + 最高 65 W），卡片会写明。电费按 config（stats.tou）的峰谷价逐小时积分；启用峰谷之前记的账没有小时拆分，按一口价 0.60 元/kWh 兜底并在表里标＊。能耗只覆盖工作台在采样的小时（明细表里有每天采样时长），机器关机或面板没跑的时间不计。':
+      'Watts are integrated every 2 s sample. GPU watts are measured by nvidia-smi and CPU package watts by the CpuTempProbe (RAPL, same 10 s gate as the temperature line); the platform residual (board/memory/fans/AIO) is not measurable on this platform and stays a fixed 130 W, with the PSU assumed 90 % efficient. When the probe is down or its reading is older than 10 s the CPU falls back to a flat load model (15 W idle + up to 65 W) and the cards say so. Cost is billed hour by hour against the peak/valley schedule in config (stats.tou); days booked before TOU started have no hourly split and fall back to a flat 0.60 CNY/kWh, marked ＊ in the table. Energy covers only the hours this dashboard was sampling (see the Sampled column); shutdown and idle time with the panel off are not booked.',
   };
 
   /* ------------------------------------------------------------------ core */

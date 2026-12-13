@@ -112,21 +112,27 @@ def _is_tier_key(key):
 # --------------------------------------------------------------------------
 # Energy integration for the 能耗面板 tab.
 #
-# The GPU's watts are NVML's measured draw; everything machine-level is an
-# ESTIMATE.  This host is Windows, which exposes no RAPL-style per-package
-# power telemetry to userland, so the CPU line comes from a flat utilisation
-# model (idle floor + linear ramp to a package-style ceiling) and the platform
-# constant covers board, RAM, SSDs and fans.  The UI labels these numbers 估算
-# and the tooltip says why; only the GPU column is a measurement.  The model
-# constants live here, next to the integrator, so a future correction changes
-# the books and the display together.
+# Since v1.33 the CPU term is a MEASUREMENT when the probe is fresh: the
+# resident CpuTempProbe (LibreHardwareMonitor RAPL read, 5 s cycle) writes
+# cpu_package_w to latest.json and the collector gates it with the same 10 s
+# freshness gate as the temperature line (collectors/system.py::_cpu_power).
+# When that reading is stale, corrupt or missing, the load-curve estimate
+# below takes over and the panel says so -- an estimate is never booked or
+# shown as the measurement.
+#
+# What stays an ESTIMATE: the platform residual.  DDR, motherboard, fans and
+# AIO pump power are not measurable on this platform -- LHM's CPU Memory /
+# CPU Platform sensors read a constant 0 (verified 2026-12-13) -- so
+# PLATFORM_W covers board, RAM, SSDs and fans as a flat machine-level term.
+# The machine formula is therefore GPU measured + CPU measured (estimate
+# when the probe is down) + platform residual estimate.
 #
 # Coverage rule: watts are integrated only while the monitor samples, exactly
 # like the token books.  A day the dashboard never ran shows no energy, which
 # is why every energy row also carries the sampled seconds behind its hours.
 # --------------------------------------------------------------------------
-PLATFORM_W = 130.0        # board/RAM/SSD/fan baseline, machine-level estimate
-CPU_BASE_W = 15.0         # CPU estimate at 0 % load
+PLATFORM_W = 130.0        # board/RAM/SSD/fan residual -- not measurable here, estimate
+CPU_BASE_W = 15.0         # CPU estimate at 0 % load (fallback only, since v1.33)
 CPU_SLOPE_W = 65.0        # extra CPU watts on top of the floor at 100 % load
 PSU_EFFICIENCY = 0.90     # wall = machine / efficiency (typical 80+ tier)
 ENERGY_PRICE_CNY_PER_KWH = 0.60   # flat fallback, labelled as such in the UI
@@ -691,15 +697,22 @@ class TokenLedger(object):
             self._since = day
         self._trim()
 
-    def observe_power(self, gpu_w=None, cpu_pct=None, now=None):
+    def observe_power(self, gpu_w=None, cpu_pct=None, cpu_w=None, now=None):
         """Integrate one sample's power draw into the daily energy books.
 
-        ``gpu_w`` is the card's measured NVML draw; ``cpu_pct`` drives the
-        CPU *estimate* described on the constants above.  The interval is the
-        wall time since the previous call, capped at POWER_DT_CAP_S: a sleep,
-        a stalled sampler or a long HTTP timeout must not book watts for time
-        nobody was measuring, so the books simply lose coverage there rather
-        than inventing energy.  The first call only sets the baseline.
+        ``gpu_w`` is the card's measured NVML draw.  ``cpu_w`` is the CPU's
+        MEASURED package watts from the CpuTempProbe (freshness-gated by the
+        collector) and wins whenever it is present; ``cpu_pct`` only drives
+        the load-curve *estimate* used when the probe is down.  Both CPU
+        terms may be None -- then the machine sum falls back to each term's
+        floor -- but a measurement is never substituted for an estimate or
+        the other way round without the books saying which they took.  The
+        ``cpu_est_wh`` field keeps its historical name (schema v3) even where
+        it now integrates a measurement.  The interval is the wall time
+        since the previous call, capped at POWER_DT_CAP_S: a sleep, a stalled
+        sampler or a long HTTP timeout must not book watts for time nobody
+        was measuring, so the books simply lose coverage there rather than
+        inventing energy.  The first call only sets the baseline.
 
         Machine watts always integrate platform + GPU + CPU, using each term's
         floor when that sensor is missing (platform alone when both are down),
@@ -723,9 +736,14 @@ class TokenLedger(object):
                 return None
 
         gpu = _clamped(gpu_w) if gpu_w is not None else None
+        cpu_w = _clamped(cpu_w) if cpu_w is not None else None
         cpu_pct = _clamped(cpu_pct) if cpu_pct is not None else None
-        cpu = (CPU_BASE_W + CPU_SLOPE_W * min(cpu_pct, 100.0) / 100.0
-               if cpu_pct is not None else None)
+        if cpu_w is not None:
+            cpu = cpu_w
+        elif cpu_pct is not None:
+            cpu = CPU_BASE_W + CPU_SLOPE_W * min(cpu_pct, 100.0) / 100.0
+        else:
+            cpu = None
         if gpu is None and cpu is None:
             return
 

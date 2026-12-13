@@ -3366,9 +3366,18 @@ function renderEnergyPanel(snapshot) {
   });
   const sys = snapshot.system || {};
   const cpuPct = (sys.available && sys.cpu) ? sys.cpu.load_pct : null;
-  const cpuW = (typeof cpuPct === 'number' && isFinite(cpuPct))
-    ? model.cpu_base_w + model.cpu_slope_w * Math.min(100, Math.max(0, cpuPct)) / 100
-    : null;
+  // v1.33: the CPU term is a MEASUREMENT while the probe is fresh (same
+  // file, same 10 s gate as the temperature line); the load-curve estimate
+  // below only takes over when the probe is down, and the cards say which
+  // of the two they are showing.
+  const cpuProbe = (sys.available && sys.cpu && sys.cpu.power) || null;
+  const cpuMeasured = (cpuProbe && cpuProbe.available &&
+    typeof cpuProbe.package_w === 'number' && isFinite(cpuProbe.package_w))
+    ? cpuProbe.package_w : null;
+  const cpuW = cpuMeasured !== null ? cpuMeasured
+    : ((typeof cpuPct === 'number' && isFinite(cpuPct))
+        ? model.cpu_base_w + model.cpu_slope_w * Math.min(100, Math.max(0, cpuPct)) / 100
+        : null);
   const machineW = (hasWatts ? watts : 0) +
     (cpuW === null ? model.cpu_base_w : cpuW) + model.platform_w;
   const wallW = machineW / (model.psu_efficiency || 0.9);
@@ -3402,8 +3411,20 @@ function renderEnergyPanel(snapshot) {
         : 'nvidia-smi 实时读数',
     },
     {
+      label: 'CPU 功率', est: false, value: cpuMeasured,
+      unit: 'W', digits: 1,
+      foot: cpuMeasured !== null ? '实测 · RAPL 探头'
+        : (cpuProbe ? '探头无新读数 · 整机退回估算' : '探头未上报 · 整机退回估算'),
+      tip: 'CPU 封装实测功耗，来自 CpuTempProbe 探头（LibreHardwareMonitor DLL 直读，5 秒一轮），' +
+        '与温度线同文件同 10 秒闸。读数超过 10 秒未更新时显示 —，整机功率退回负载曲线估算。',
+    },
+    {
       label: '整机功率', est: true, value: machineW, unit: 'W', digits: 0,
-      foot: 'CPU 估算 + 平台 ' + num(model.platform_w, 0) + ' W',
+      foot: cpuMeasured !== null
+        ? 'GPU+CPU 实测 + 平台残差估算 ' + num(model.platform_w, 0) + ' W'
+        : 'CPU 估算 + 平台 ' + num(model.platform_w, 0) + ' W',
+      tip: 'GPU 实测 + CPU 项 + 平台残差。CPU 项探头新鲜时为实测，否则为负载曲线估算；' +
+        '平台残差（主板/内存/风扇/水冷）本平台不可测，恒为估算。',
     },
     {
       label: '墙插功率', est: true, value: wallW, unit: 'W', digits: 0,

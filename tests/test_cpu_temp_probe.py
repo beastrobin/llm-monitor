@@ -94,6 +94,59 @@ class CpuTempProbeTests(unittest.TestCase):
         payload = system.SystemCollector().collect()
         self.assertFalse(payload["cpu"]["temperature"]["available"])
 
+    # -- v1.33: the power line reads cpu_package_w from the same frame ----
+
+    def test_the_power_line_reads_the_probe(self):
+        self.write({"t": self.stamp(2), "package_c": 58, "cpu_package_w": 64.5})
+        got = system._cpu_power()
+        self.assertTrue(got["available"])
+        self.assertEqual(got["package_w"], 64.5)
+        self.assertLessEqual(got["age_s"], 10.0)
+
+    def test_the_power_gate_is_the_same_ten_seconds(self):
+        doc_t = datetime(2026, 12, 13, 12, 0, 0)
+        self.write({"t": doc_t.strftime(FRESH_STAMP), "package_c": 60,
+                    "cpu_package_w": 70})
+        self.assertTrue(system._cpu_power(
+            now=doc_t + timedelta(seconds=10))["available"])
+        self.assertFalse(system._cpu_power(
+            now=doc_t + timedelta(seconds=10.5))["available"])
+
+    def test_the_power_line_degrades_when_the_probe_is_stale(self):
+        self.write({"t": self.stamp(60), "package_c": 58, "cpu_package_w": 64.5})
+        got = system._cpu_power()
+        self.assertFalse(got["available"])
+        self.assertIn("未更新", got["reason"])
+
+    def test_the_power_line_degrades_without_the_file(self):
+        got = system._cpu_power()
+        self.assertFalse(got["available"])
+        self.assertEqual(got["reason"], "探头文件不可读")
+
+    def test_a_fresh_frame_missing_the_power_field_still_reports_it(self):
+        # Temperature and power gate on the same frame but degrade on their
+        # own field: a frame without cpu_package_w must not fake a wattage.
+        self.write({"t": self.stamp(2), "package_c": 58})
+        self.assertFalse(system._cpu_power()["available"])
+        self.assertIn("cpu_package_w", system._cpu_power()["reason"])
+        self.assertTrue(system._cpu_temp()["available"])
+
+    def test_a_non_numeric_power_field_is_unavailable(self):
+        self.write({"t": self.stamp(2), "package_c": 58,
+                    "cpu_package_w": "64.5W"})
+        self.assertFalse(system._cpu_power()["available"])
+
+    def test_the_collector_carries_the_power_line(self):
+        self.write({"t": self.stamp(2), "package_c": 58, "cpu_package_w": 64.5})
+        payload = system.SystemCollector().collect()
+        power = payload["cpu"]["power"]
+        self.assertTrue(power["available"])
+        self.assertEqual(power["package_w"], 64.5)
+
+    def test_the_collector_degrades_power_without_the_probe_file(self):
+        payload = system.SystemCollector().collect()
+        self.assertFalse(payload["cpu"]["power"]["available"])
+
 
 if __name__ == "__main__":
     unittest.main()

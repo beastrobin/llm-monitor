@@ -96,6 +96,37 @@ class ObservePowerTest(unittest.TestCase):
                                (200.0 + stats.CPU_BASE_W + stats.PLATFORM_W)
                                * 10.0 / 3600.0, places=2)
 
+    def test_measured_cpu_wins_over_the_load_curve(self):
+        # v1.33: while the probe reports, the CPU term integrates the
+        # MEASURED watts -- the load-curve estimate (15 + 65*0.5 = 47.5 W)
+        # must not reach the books alongside a measurement in hand.
+        self.ledger.observe_power(gpu_w=300.0, cpu_pct=50.0, cpu_w=64.5,
+                                  now=NOW)
+        self.ledger.observe_power(gpu_w=300.0, cpu_pct=50.0, cpu_w=64.5,
+                                  now=NOW + 10.0)
+        row = self.ledger.payload()["energy_rows"][0]
+        # The first sample only sets the baseline; one 10 s interval books.
+        self.assertAlmostEqual(row["cpu_est_wh"],
+                               64.5 * 10.0 / 3600.0, places=2)
+        self.assertAlmostEqual(row["machine_wh"],
+                               (300.0 + 64.5 + stats.PLATFORM_W)
+                               * 10.0 / 3600.0, places=2)
+
+    def test_the_estimate_takes_over_only_without_a_measurement(self):
+        # Per-sample switching: the middle interval books the measurement,
+        # the last one the load curve once the probe drops -- the books never
+        # present one as the other.
+        self.ledger.observe_power(gpu_w=300.0, cpu_pct=50.0, cpu_w=64.5,
+                                  now=NOW)
+        self.ledger.observe_power(gpu_w=300.0, cpu_pct=50.0, cpu_w=64.5,
+                                  now=NOW + 10.0)
+        self.ledger.observe_power(gpu_w=300.0, cpu_pct=50.0,
+                                  now=NOW + 20.0)
+        row = self.ledger.payload()["energy_rows"][0]
+        estimate = stats.CPU_BASE_W + stats.CPU_SLOPE_W * 0.5
+        self.assertAlmostEqual(row["cpu_est_wh"],
+                               (64.5 + estimate) * 10.0 / 3600.0, places=2)
+
     def test_reset_clears_energy_and_flush_persists_it(self):
         self.ledger.observe_power(gpu_w=300.0, cpu_pct=25.0, now=NOW)
         self.ledger.observe_power(gpu_w=300.0, cpu_pct=25.0, now=NOW + 10.0)

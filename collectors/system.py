@@ -327,33 +327,44 @@ def _process_memory():
     return found
 
 
-def _cpu_temp(now=None):
-    """The CpuTempProbe's latest reading, gated on its own freshness.
+def _probe_frame(now=None):
+    """The probe's latest frame, gated on its own freshness.
 
     The probe stamps local wall-clock time and rewrites the file every 5 s.
-    A stamp further than CPU_TEMP_MAX_AGE_S from now -- in either direction,
-    a future stamp included, because that means a corrupt file, not a real
-    reading -- means unavailable: the caller shows an em-dash and says why.
-    The reason strings are diagnostics for the operator, not UI copy.
+    Returns ``(doc, age_s, reason)``: ``doc`` is the parsed frame when the
+    file is readable, well-formed and fresh; otherwise ``doc`` is None and
+    ``reason`` says why.  A stamp further than CPU_TEMP_MAX_AGE_S from now --
+    in either direction, a future stamp included, because that means a
+    corrupt file, not a real reading -- means unavailable: the callers show
+    an em-dash and say why.  The reason strings are diagnostics for the
+    operator, not UI copy.  Shared by the temperature and power lines so
+    both gate on exactly the same frame.
     """
     try:
         with open(CPU_TEMP_PROBE_PATH, "r", encoding="utf-8") as handle:
             doc = json.load(handle)
     except OSError:
-        return {"available": False, "reason": "探头文件不可读"}
+        return None, None, "探头文件不可读"
     except ValueError:
-        return {"available": False, "reason": "探头文件不是 JSON"}
+        return None, None, "探头文件不是 JSON"
     if not isinstance(doc, dict):
-        return {"available": False, "reason": "探头文件结构不对"}
+        return None, None, "探头文件结构不对"
     try:
         stamped = datetime.strptime(str(doc.get("t") or ""), "%Y-%m-%d %H:%M:%S")
     except ValueError:
-        return {"available": False, "reason": "探头时间戳不可解析"}
+        return None, None, "探头时间戳不可解析"
     reference = now if now is not None else datetime.now()
     age = abs((reference - stamped).total_seconds())
     if age > CPU_TEMP_MAX_AGE_S:
-        return {"available": False,
-                "reason": "探头读数超过 %g 秒未更新" % CPU_TEMP_MAX_AGE_S}
+        return None, None, "探头读数超过 %g 秒未更新" % CPU_TEMP_MAX_AGE_S
+    return doc, age, None
+
+
+def _cpu_temp(now=None):
+    """The CpuTempProbe's latest temperature reading."""
+    doc, age, reason = _probe_frame(now)
+    if doc is None:
+        return {"available": False, "reason": reason}
     package = doc.get("package_c")
     if isinstance(package, bool) or not isinstance(package, (int, float)):
         return {"available": False, "reason": "探头缺 package_c"}
@@ -368,6 +379,24 @@ def _cpu_temp(now=None):
         and not isinstance(core_avg, bool) else None,
         "age_s": round(age, 1),
     }
+
+
+def _cpu_power(now=None):
+    """The CpuTempProbe's measured CPU package power (LHM RAPL read).
+
+    Same file, same 10 s gate as the temperature line -- one frame feeds
+    both.  The power model in stats.py integrates this as a MEASUREMENT and
+    falls back to its load-curve estimate only when this is unavailable;
+    the estimate is never presented as the measurement.
+    """
+    doc, age, reason = _probe_frame(now)
+    if doc is None:
+        return {"available": False, "reason": reason}
+    watts = doc.get("cpu_package_w")
+    if isinstance(watts, bool) or not isinstance(watts, (int, float)):
+        return {"available": False, "reason": "探头缺 cpu_package_w"}
+    return {"available": True, "package_w": float(watts),
+            "age_s": round(age, 1)}
 
 
 class SystemCollector(object):
@@ -398,6 +427,7 @@ class SystemCollector(object):
         if clock:
             cpu.update(clock)
         cpu["temperature"] = _cpu_temp()
+        cpu["power"] = _cpu_power()
         payload["cpu"] = cpu
         payload["memory"] = _memory()
         payload["disks"] = _disks()

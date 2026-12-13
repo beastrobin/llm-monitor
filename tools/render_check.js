@@ -1368,16 +1368,19 @@ function readFrames(base, count, timeoutMs) {
   say('历史信息选项卡: 五按钮 rank,tiers,combos,days,energy 点击切面板 复原 ' +
     (tabOk ? '✓ — 通过 ✓' : '✗ — 失败 ✗'));
 
-  // 能耗面板 (2026-10-24): the tab must actually paint -- four cards, both
-  // canvases mounted, a coverage note -- not just exist as a hidden div.  The
-  // GPU card is the one measured number on the pane, so its value has to
-  // carry the W unit whenever the GPU collector reported.
+  // 能耗面板 (2026-10-24): the tab must actually paint -- five cards (v1.33
+  // adds the measured CPU power card), both canvases mounted, a coverage
+  // note -- not just exist as a hidden div.  The GPU card is the one number
+  // that always carries the W unit whenever the GPU collector reported.
   let energyOk = false;
   if (tabOk) {
     histBtns[4].click();
     const energyCards = doc.querySelectorAll('#energy-cards .stat');
     const gpuValue = energyCards.length ? text(energyCards[0].querySelector('.stat-value')) : '';
-    energyOk = shownPanes() === 'energy' && energyCards.length === 4 &&
+    const cpuLabel = energyCards.length > 1
+      ? text(energyCards[1].querySelector('.stat-label')) : '';
+    energyOk = shownPanes() === 'energy' && energyCards.length === 5 &&
+      cpuLabel.indexOf('CPU 功率') === 0 &&
       !!doc.getElementById('energy-power-line') &&
       !!doc.getElementById('energy-daily-bars') &&
       !!text(doc.getElementById('energy-note')) &&
@@ -1385,7 +1388,7 @@ function readFrames(base, count, timeoutMs) {
     histBtns[0].click();
     energyOk = energyOk && shownPanes() === 'rank';
   }
-  say('能耗面板: 四卡+双画布+口径说明 渲染 ' +
+  say('能耗面板: 五卡+双画布+口径说明 渲染 ' +
     (energyOk ? '✓ — 通过 ✓' : '✗ — 失败 ✗'));
 
   say('能耗功率曲线=各卡之和: ' + powerSum.note +
