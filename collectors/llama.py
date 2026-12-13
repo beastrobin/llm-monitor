@@ -257,6 +257,7 @@ class LlamaEndpoint(object):
         self.base_url = spec["base_url"].rstrip("/")
         self.api_key = _resolve_api_key(spec)
         self._samplers = {}
+        self._slot_samples = {}
         self._failures = 0
         self._skip_cycles = 0
         self._last_error = None
@@ -287,6 +288,7 @@ class LlamaEndpoint(object):
         self.base_url = base_url
         self.api_key = api_key
         self._samplers = {}
+        self._slot_samples = {}
         self._models_cache = (0.0, [])
         self._props_cache = {}
         self._failures = 0
@@ -453,6 +455,31 @@ class LlamaEndpoint(object):
                 decoded = next_tokens[0].get("n_decoded") if next_tokens else None
                 prompt_tokens = slot.get("n_prompt_tokens") or 0
                 used = prompt_tokens + (decoded or 0)
+                slot_id = slot.get("id")
+                task_id = slot.get("id_task")
+                processed = slot.get("n_prompt_tokens_processed")
+                busy = bool(slot.get("is_processing"))
+                sample_key = (model_id, slot_id)
+                previous = self._slot_samples.get(sample_key)
+                tok_s = prefill_tok_s = None
+                if (busy and previous and previous.get("busy") and
+                        previous.get("task_id") == task_id):
+                    elapsed = now - previous["at"]
+                    if elapsed > 0:
+                        old_decoded = previous.get("decoded")
+                        if (isinstance(decoded, (int, float)) and
+                                isinstance(old_decoded, (int, float)) and
+                                decoded > old_decoded):
+                            tok_s = (decoded - old_decoded) / elapsed
+                        old_processed = previous.get("processed")
+                        if (isinstance(processed, (int, float)) and
+                                isinstance(old_processed, (int, float)) and
+                                processed > old_processed):
+                            prefill_tok_s = (processed - old_processed) / elapsed
+                self._slot_samples[sample_key] = {
+                    "task_id": task_id, "processed": processed,
+                    "decoded": decoded, "at": now, "busy": busy,
+                }
                 slots.append({
                     "id": slot.get("id"),
                     "n_ctx": slot.get("n_ctx"),
@@ -475,13 +502,22 @@ class LlamaEndpoint(object):
                             if (slot.get("n_prompt_tokens_cache") is not None or
                                 slot.get("n_prompt_tokens_processed") is not None)
                             else None,
-                    "prefill_tok_s": None,   # llama.cpp reports no per-slot rate
+                    "prefill_tok_s": prefill_tok_s,
                     "state": None,
-                    "tok_s": None,
+                    "tok_s": tok_s,
                     "elapsed_s": None,
                     "spec_types": (slot.get("params") or {}).get("speculative.types"),
                 })
             detail["slots"] = slots
+            # llama.cpp books Prometheus token totals when a request finishes;
+            # derive live rates from successive /slots counters while active.
+            active = [slot for slot in slots if slot.get("is_processing")]
+            live_decode = [slot["tok_s"] for slot in active
+                           if isinstance(slot.get("tok_s"), (int, float))]
+            live_prefill = [slot["prefill_tok_s"] for slot in active
+                            if isinstance(slot.get("prefill_tok_s"), (int, float))]
+            detail["live_decode_tps"] = sum(live_decode) if live_decode else None
+            detail["live_prefill_tps"] = sum(live_prefill) if live_prefill else None
             # The slot view reflects the speculative track actually in force;
             # the server-wide default can still read "none" while MTP runs.
             if slots and slots[0].get("spec_types"):
@@ -506,8 +542,13 @@ class LlamaEndpoint(object):
         # speculative.types = "none".  Nonzero draft counters prove the
         # speculative track is live, so override the args/props verdict.
         metrics = detail.get("metrics")
-        if metrics and metrics.get("mtp_active") and not detail["mtp_enabled"]:
-            detail["mtp_enabled"] = True
+        if metrics:
+            if detail.get("live_decode_tps") is not None:
+                metrics["decode_tps_inst"] = detail["live_decode_tps"]
+            if detail.get("live_prefill_tps") is not None:
+                metrics["prefill_tps_inst"] = detail["live_prefill_tps"]
+            if metrics.get("mtp_active") and not detail["mtp_enabled"]:
+                detail["mtp_enabled"] = True
 
         return detail
 

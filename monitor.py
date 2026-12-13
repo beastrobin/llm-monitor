@@ -40,6 +40,7 @@ from collectors.llama import (LlamaEndpoint, _friendly_error, _get_json,
 from collectors.strata import StrataEndpoint
 from collectors.basalt import BasaltEndpoint
 from collectors.megacapybara import MegaCapybaraEndpoint
+from collectors.maya import MayaEndpoint
 from collectors.hermes_live import LiveEndpoint
 from collectors.hermes_session import latest_desktop_selection
 
@@ -56,7 +57,7 @@ del _stream_name
 # The one place the release is named.  It is stamped into the startup log, the
 # /api/snapshot config and --version, so the console, the browser header and a
 # bare invocation all agree; nothing else in the tree hard-codes it.
-VERSION = "1.30"
+VERSION = "1.31"
 
 # The router writes its startup line -- the port it listens on, the api-key it
 # generated, and every request it proxies -- to this log, and that line is the
@@ -226,7 +227,8 @@ def resolve_hermes_router(configured, live_log=None, api_key=""):
 # working untouched.
 ENDPOINT_KINDS = {"llama": LlamaEndpoint, "strata": StrataEndpoint,
                   "basalt": BasaltEndpoint,
-                  "megacapybara": MegaCapybaraEndpoint}
+                  "megacapybara": MegaCapybaraEndpoint,
+                  "maya": MayaEndpoint}
 
 
 def address_key(url):
@@ -306,7 +308,7 @@ def build_endpoint(spec):
 # is exactly the incident that excuse produced -- a strata-typed card reading
 # basalt's dialect raised every cycle while the refresh loop skipped it for
 # being out of set.
-RESIDENT_KINDS = ("basalt", "megacapybara", "strata")
+RESIDENT_KINDS = ("basalt", "megacapybara", "strata", "llama", "maya")
 
 # How often a card that is already failing may ask the engine again what it is.
 # A card that answers is never asked, so this only bounds the retry loop for a
@@ -349,9 +351,8 @@ def resident_kind_at(endpoint):
         # MegaCapybara and 404 while it fronts basalt -- exactly the asymmetry
         # that left the card on its stale dialect on 2026-11-16.  The gateway's
         # word is believed for every dialect in RESIDENT_KINDS (strata
-        # included since 2026-11-18: the refresh loop owns all three, so
-        # reading into any of them can be read back out); llama.cpp is still
-        # not a resident dialect and names nothing.
+        # included since 2026-11-18: the refresh loop owns all resident kinds,
+        # so reading into any of them can be read back out.
         engine = health.get("engine")
         engine = engine.strip().lower() if isinstance(engine, str) else ""
         if isinstance(health.get("gateway"), str) and engine:
@@ -361,6 +362,14 @@ def resident_kind_at(endpoint):
                 return "megacapybara"
             if engine == "strata":
                 return "strata"
+            if engine == "llama":
+                return "llama"
+            if engine == "maya":
+                return "maya"
+        # A direct Maya endpoint has no gateway wrapper.  Its own health
+        # document identifies the installed Inkling 2 Mini engine this way.
+        if health.get("engine") == "ik2" or health.get("model") == "inkling-2-mini":
+            return "maya"
     try:
         stats_doc = _get_json(endpoint._url("/stats"), endpoint.api_key,
                               PROBE_TIMEOUT)
@@ -930,10 +939,10 @@ class Hub(object):
         section blanks -- on a server that is answering happily on its own
         routes -- and nothing on the page says why.
 
-        A card that answers is never touched, so this cannot re-label a working
-        card.  A card that has been failing asks the engine what it is
-        (:func:`resident_kind_at`), and only when the answer names the *other*
-        resident dialect is it replaced by a card of that dialect built from the
+        A card asks the address what it is on a slow probe interval, even while
+        it answers, so a healthy gateway can be re-read when its upstream changes.
+        Only when the answer names another resident dialect is it rebuilt.
+        The replacement is a card of that dialect built from the
         same spec -- which is exactly what restarting with a corrected
         ``config.json`` kind did, minus the restart.  The rebuilt card starts
         its counter series from zero as any new card does, and the ledger
@@ -941,11 +950,15 @@ class Hub(object):
         """
         now = time.time()
         for index, endpoint in enumerate(self.endpoints):
+            # Hermes is a router-following card, not a resident engine card.
+            # Its target can be the same gateway as another endpoint; probing
+            # and rebuilding it as basalt/llama breaks the identity used by
+            # _active_endpoints() to hide that duplicate.
+            if endpoint is self.hermes_endpoint or endpoint is self.live_endpoint:
+                continue
             if getattr(endpoint, "kind", "") not in RESIDENT_KINDS:
                 continue
             state = self._resident.setdefault(endpoint.id, {"checked": 0.0})
-            if state.get("up", True):
-                continue
             if now - state["checked"] < RESIDENT_PROBE_SECONDS:
                 continue
             state["checked"] = now

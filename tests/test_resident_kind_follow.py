@@ -4,7 +4,9 @@ basalt and MegaCapybara have taken turns on 8085 four times in one week, and the
 two share no telemetry route at all: a card left built for the engine that used
 to live there polls a route that answers 404, reports a healthy server as
 offline, and blanks the whole model section.  These tests pin the self-heal --
-and, just as much, that a card which answers is never touched.
+and, since v1.31, that the slow probe covers answering cards too (a healthy
+gateway can be re-read when its upstream changes), while an answer naming the
+card's own dialect still never rebuilds it.
 """
 
 import copy
@@ -73,7 +75,10 @@ class ResidentKindTests(unittest.TestCase):
         hub = self.hub("megacapybara")
         self.fails(hub)
         before = self.card(hub)
-        with patch.object(monitor, "resident_kind_at", return_value="basalt"):
+        # The fails() cycle now spends the probe interval itself (v1.31 probes
+        # every resident card), so the heal sample needs the interval opened.
+        with patch.object(monitor, "RESIDENT_PROBE_SECONDS", 0.0), \
+                patch.object(monitor, "resident_kind_at", return_value="basalt"):
             hub.sample()
         after = self.card(hub)
         self.assertIsNot(after, before)
@@ -100,7 +105,8 @@ class ResidentKindTests(unittest.TestCase):
         self.assertIsInstance(self.card(hub), monitor.StrataEndpoint)
         self.fails(hub)
         before = self.card(hub)
-        with patch.object(monitor, "resident_kind_at", return_value="basalt"):
+        with patch.object(monitor, "RESIDENT_PROBE_SECONDS", 0.0), \
+                patch.object(monitor, "resident_kind_at", return_value="basalt"):
             hub.sample()
         after = self.card(hub)
         self.assertIsNot(after, before)
@@ -120,20 +126,28 @@ class ResidentKindTests(unittest.TestCase):
                 id=card.id, base_url=card.base_url, up=True, models=[]))
             return card
 
-        with patch.object(monitor, "resident_kind_at", return_value="basalt"), \
+        with patch.object(monitor, "RESIDENT_PROBE_SECONDS", 0.0), \
+                patch.object(monitor, "resident_kind_at", return_value="basalt"), \
                 patch.object(monitor, "build_endpoint", build):
             hub.sample()
         self.assertEqual(polled, ["basalt"])
 
-    def test_a_card_that_answers_is_never_asked_what_engine_it_is(self):
-        """The heal may not re-label a working card, however confident it is."""
+    def test_an_answering_card_is_asked_but_an_own_dialect_answer_leaves_it_alone(self):
+        """v1.31 contract: the slow probe covers answering cards too -- a
+        healthy gateway can be re-read when its upstream changes -- but an
+        answer naming the card's own dialect never rebuilds it."""
         hub = self.hub("basalt")
         self.answers(hub, up=True)
-        with patch.object(monitor, "resident_kind_at",
-                          side_effect=AssertionError("probed a card that answers")):
+        before = self.card(hub)
+        asked = []
+        with patch.object(monitor, "RESIDENT_PROBE_SECONDS", 0.0), \
+                patch.object(monitor, "resident_kind_at",
+                              side_effect=lambda ep: asked.append(ep.kind) or "basalt"):
             for _ in range(3):
                 hub.sample()
-        self.assertEqual(self.card(hub).kind, "basalt")
+        self.assertTrue(asked)
+        self.assertIs(self.card(hub), before)
+        self.assertEqual([line for line in self.logged if "re-read" in line], [])
 
     def test_an_engine_that_names_itself_neither_way_leaves_the_card_alone(self):
         """Nothing recognised means nothing changed -- an offline card stays offline.
@@ -156,15 +170,22 @@ class ResidentKindTests(unittest.TestCase):
         self.assertIs(self.card(hub), before)
         self.assertEqual([line for line in self.logged if "re-read" in line], [])
 
-    def test_the_question_is_asked_once_per_interval_while_the_card_is_down(self):
+    def test_the_question_is_asked_once_per_interval_whatever_the_state(self):
+        """v1.31: the interval bounds the probe for every resident card --
+        answering or down alike -- so the address is asked at most once per
+        RESIDENT_PROBE_SECONDS."""
         hub = self.hub("basalt")
-        self.fails(hub)
         asked = []
-        with patch.object(monitor, "resident_kind_at",
-                          side_effect=lambda ep: asked.append(1) or None):
+        with patch.object(monitor, "RESIDENT_PROBE_SECONDS", 3600.0), \
+                patch.object(monitor, "resident_kind_at",
+                              side_effect=lambda ep: asked.append(1) or None):
+            hub.sample()
             for _ in range(5):
                 hub.sample()
-        self.assertEqual(len(asked), 1)
+            self.assertEqual(len(asked), 1)
+            hub._resident["mc"]["checked"] = 0.0
+            hub.sample()
+        self.assertEqual(len(asked), 2)
 
     # --- naming the engine from its own documents --------------------------
 
@@ -249,14 +270,39 @@ class ResidentKindTests(unittest.TestCase):
                         "model": "Qwen3.8-Flash-Next"},
         }), "strata")
 
-    def test_a_gateway_fronting_an_unowned_dialect_names_nothing(self):
-        """llama is not a resident dialect: the gateway's word on it names
-        nothing -- mislabelling stays the worse failure."""
-        self.assertIsNone(self.kind_for({
+    def test_a_gateway_fronting_llama_names_llama(self):
+        """v1.31 made llama.cpp a resident dialect: the gateway's word on it
+        is believed like the others' -- a llama card under the gateway can be
+        read in AND back out."""
+        self.assertEqual(self.kind_for({
             "/health": {"ok": True, "gateway": "local-gateway 1.0.0",
                         "engine": "llama",
                         "upstream": "http://127.0.0.1:8188"},
+        }), "llama")
+
+    def test_a_gateway_fronting_an_unowned_dialect_names_nothing(self):
+        """An engine outside the resident set is not named -- mislabelling
+        stays the worse failure."""
+        self.assertIsNone(self.kind_for({
+            "/health": {"ok": True, "gateway": "local-gateway 1.0.0",
+                        "engine": "vllm",
+                        "upstream": "http://127.0.0.1:8189"},
         }))
+
+    def test_maya_is_named_by_the_gateway_and_by_its_own_health(self):
+        """v1.31 added Maya (Inkling 2 Mini) as a resident dialect: the
+        gateway names it, and the direct endpoint signs its own health."""
+        self.assertEqual(self.kind_for({
+            "/health": {"ok": True, "gateway": "local-gateway 1.0.0",
+                        "engine": "maya",
+                        "upstream": "http://127.0.0.1:8191"},
+        }), "maya")
+        self.assertEqual(self.kind_for({
+            "/health": {"status": "ok", "engine": "ik2"},
+        }), "maya")
+        self.assertEqual(self.kind_for({
+            "/health": {"status": "ok", "model": "inkling-2-mini"},
+        }), "maya")
 
     def test_a_bare_engine_field_without_the_gateway_banner_names_nothing(self):
         """One field alone is not the gateway's signature."""

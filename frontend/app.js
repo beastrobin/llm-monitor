@@ -1575,14 +1575,13 @@ const SLOT_SPECS = [
     bar: true, barDir: 'h', spark: false,
     tip: '该 slot 自己的生成速度 = 已生成 ÷ 首个 token 之后的秒数，' +
       '就是社区 tg 那个公式，但**按槽**而非跨槽求和 —— 并发时仍能与单请求基准比较。' +
-      'Strata 只在槽忙时上报；llama.cpp 的 /slots 没有这一项，显示 — 而不是 0。' +
+      'llama.cpp 速度由相邻 /slots 采样间增量计算；首个采样或很短的请求可能显示 —。' +
       '血条是该槽当前速度 ÷ 该槽本会话峰值。',
   }),
   cardSpec('prefill', 'Prefill 速度', {
     bar: true, barDir: 'h', spark: false,
-    tip: '该 slot 读入提示词的速率。引擎只报一个全局 prefill 速率，' +
-      '但它一次只读一个提示词（控制行是信号量），所以正在 reading 的那个槽就是这条速率的主人。' +
-      '没有槽在读、或同时有几个在读时不猜，显示 —。',
+    tip: '由相邻 /slots 采样间 prompt_read 增量 ÷ 时间计算。' +
+      '请求太短、两次采样之间就结束时可能显示 —。',
   }),
   cardSpec('ctx', '上下文', {
     bar: true, barDir: 'h', spark: false,
@@ -1652,8 +1651,8 @@ function slotCardValues(slot, base, slotId) {
   // The slot's own rate, when the engine reports one.  The rail is "how close
   // to this slot's own best", the same reading the headline rate card gives --
   // a rate has no natural 0-100% range, so the peak is the only honest full
-  // scale.  Idle slots report no rate at all, and neither does llama.cpp's
-  // /slots, so both show an empty rail and "—" rather than 0.
+  // scale. Idle slots and the first sample have no measured rate, so show
+  // an empty rail and "—" rather than 0.
   const rate = slot.tok_s;
   const rateSeries = seriesOf(prefix + '.tok_s');
   const ratePeak = rollingPeakOf(rateSeries, S.history.timestamps);
@@ -1664,7 +1663,7 @@ function slotCardValues(slot, base, slotId) {
       : Math.max(0, Math.min(1, rate / ratePeak)),
     barClass: 't-a',
     foot: typeof rate !== 'number'
-      ? '引擎未上报'
+      ? '采样中 / 未生成'
       : ('峰值 ' + num(ratePeak, 1) + ' t/s'),
   };
 

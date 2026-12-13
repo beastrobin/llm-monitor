@@ -177,21 +177,20 @@
     'slot 采集失败': 'slot collection failed',
     '空闲无请求': 'idle, no request',
     '引擎未上报': 'not reported',
+    '采样中 / 未生成': 'sampling / not generated yet',
     '未知原因': 'unknown reason',
     '这个 slot 已经生成的 token 数。': 'tokens this slot has generated.',
     '该 slot 自己的生成速度 = 已生成 ÷ 首个 token 之后的秒数，':
       'This slot\u2019s own speed = generated \u00f7 seconds since the first token --',
     '就是社区 tg 那个公式，但**按槽**而非跨槽求和 —— 并发时仍能与单请求基准比较。':
       ' the usual tg formula but **per slot** instead of summed, so it stays comparable to single-request baselines under concurrency.',
-    'Strata 只在槽忙时上报；llama.cpp 的 /slots 没有这一项，显示 — 而不是 0。':
-      ' Strata reports it only while the slot is busy; llama.cpp /slots has no such field, so show — rather than 0.',
+    'llama.cpp 速度由相邻 /slots 采样间增量计算；首个采样或很短的请求可能显示 —。':
+      'llama.cpp speeds are differenced between adjacent /slots samples; the first sample or a very short request may show —.',
     '血条是该槽当前速度 ÷ 该槽本会话峰值。': 'Bar: this slot\u2019s speed \u00f7 its session peak.',
-    '该 slot 读入提示词的速率。引擎只报一个全局 prefill 速率，':
-      'How fast this slot reads its prompt. The engine reports a single global prefill rate,',
-    '但它一次只读一个提示词（控制行是信号量），所以正在 reading 的那个槽就是这条速率的主人。':
-      ' but it reads one prompt at a time (control lines are a semaphore), so whichever slot is reading owns that rate.',
-    '没有槽在读、或同时有几个在读时不猜，显示 —。':
-      ' Shows — when no slot or several are reading; no guessing.',
+    '由相邻 /slots 采样间 prompt_read 增量 ÷ 时间计算。':
+      'Differenced prompt_read increments between adjacent /slots samples, divided by time.',
+    '请求太短、两次采样之间就结束时可能显示 —。':
+      'May show — when a request is too short to span two samples.',
     '这个 slot 手上留着的 token 数：在跑时是「提示词 + 已生成」，':
       'Tokens this slot is holding: prompt + generated while running,',
     '空闲时是服务端为下一轮保留的那段前缀。':
