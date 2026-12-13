@@ -6,12 +6,21 @@ memory held by llama-server processes.
 
 CPU load comes from GetSystemTimes deltas.  On Windows the kernel time
 already includes idle time, so busy is (kernel + user - idle).
+
+CPU temperature comes from the resident CpuTempProbe's file, not from a DLL
+read of our own: the probe (SYSTEM scheduled task, 5 s cycle) atomically
+writes D:\\AI\\agent-tools\\cpu-temp\\latest.json, and this collector only
+reads that file with a freshness gate -- see the windows-hw-sensors skill
+card for why re-implementing the LibreHardwareMonitor read here would be
+wrong (elevated MSR driver, shared PawnIO service).
 """
 
 import ctypes
+import json
 import os
 import sys
 from ctypes import wintypes
+from datetime import datetime
 
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -152,6 +161,13 @@ else:  # pragma: no cover - the dashboard targets Windows
 # Process names worth attributing host memory to.  Matched case-insensitively
 # as a substring so wrapper names such as llama-server-cuda.exe still land.
 WATCHED_PROCESSES = ("llama-server", "llama-server.exe")
+
+# The resident CpuTempProbe writes its latest reading here every 5 s.  A
+# reading older than this is stale: the panel must show an em-dash, never the
+# stale value as if it were real.  A dead probe is reported honestly; nothing
+# here restarts the probe task (that is the operator's call, not a collector's).
+CPU_TEMP_PROBE_PATH = r"D:\AI\agent-tools\cpu-temp\latest.json"
+CPU_TEMP_MAX_AGE_S = 10.0
 
 
 def _filetime_to_int(value):
@@ -311,6 +327,49 @@ def _process_memory():
     return found
 
 
+def _cpu_temp(now=None):
+    """The CpuTempProbe's latest reading, gated on its own freshness.
+
+    The probe stamps local wall-clock time and rewrites the file every 5 s.
+    A stamp further than CPU_TEMP_MAX_AGE_S from now -- in either direction,
+    a future stamp included, because that means a corrupt file, not a real
+    reading -- means unavailable: the caller shows an em-dash and says why.
+    The reason strings are diagnostics for the operator, not UI copy.
+    """
+    try:
+        with open(CPU_TEMP_PROBE_PATH, "r", encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except OSError:
+        return {"available": False, "reason": "探头文件不可读"}
+    except ValueError:
+        return {"available": False, "reason": "探头文件不是 JSON"}
+    if not isinstance(doc, dict):
+        return {"available": False, "reason": "探头文件结构不对"}
+    try:
+        stamped = datetime.strptime(str(doc.get("t") or ""), "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return {"available": False, "reason": "探头时间戳不可解析"}
+    reference = now if now is not None else datetime.now()
+    age = abs((reference - stamped).total_seconds())
+    if age > CPU_TEMP_MAX_AGE_S:
+        return {"available": False,
+                "reason": "探头读数超过 %g 秒未更新" % CPU_TEMP_MAX_AGE_S}
+    package = doc.get("package_c")
+    if isinstance(package, bool) or not isinstance(package, (int, float)):
+        return {"available": False, "reason": "探头缺 package_c"}
+    core_max = doc.get("core_max_c")
+    core_avg = doc.get("core_avg_c")
+    return {
+        "available": True,
+        "package_c": package,
+        "core_max_c": core_max if isinstance(core_max, (int, float))
+        and not isinstance(core_max, bool) else None,
+        "core_avg_c": core_avg if isinstance(core_avg, (int, float))
+        and not isinstance(core_avg, bool) else None,
+        "age_s": round(age, 1),
+    }
+
+
 class SystemCollector(object):
     """Stateful because CPU load is a derivative of two samples."""
 
@@ -338,6 +397,7 @@ class SystemCollector(object):
         clock = _cpu_clock()
         if clock:
             cpu.update(clock)
+        cpu["temperature"] = _cpu_temp()
         payload["cpu"] = cpu
         payload["memory"] = _memory()
         payload["disks"] = _disks()

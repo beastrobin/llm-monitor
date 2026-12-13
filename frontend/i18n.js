@@ -317,11 +317,14 @@
     '接近上限说明这张卡已经在全力跑。档位切换在顶栏更新时间左边。':
       ' Near the ceiling means the card is already going all-out. Tier switching lives in the top bar.',
     'CPU 负载': 'CPU load',
+    'CPU 温度': 'CPU temp',
     'GetSystemTimes 两次采样差分算出的整机 CPU 占用。':
       'Whole-machine CPU load, differenced from two GetSystemTimes samples.',
     'Windows 的 kernel time 已经包含 idle，所以忙碌比是 (kernel + user − idle) ÷ (kernel + user)。':
       ' Windows kernel time already includes idle, so busy = (kernel + user \u2212 idle) \u00f7 (kernel + user).',
     '这是整机总负载，不是单个核心。': 'This is the whole machine, not one core.',
+    '第二行是 CPU 封装温度，来自 CpuTempProbe 探头（LibreHardwareMonitor DLL 直读，5 秒一轮）；读数超过 10 秒未更新时显示 —，不当真实值。':
+      'The second line is the CPU package temperature from CpuTempProbe (LibreHardwareMonitor DLL reader, 5 s cycle); it shows — when the reading is older than 10 s, never as a real value.',
     '提交内存': 'Commit charge',
     'commit charge = 物理内存 + 页面文件已经"承诺"出去的量，':
       'Commit charge = RAM + pagefile already promised out,',
@@ -331,6 +334,7 @@
     '温度偏高，注意散热': 'running hot, check cooling',
     '风扇': 'fan', '· 动态': '· dynamic', '上限 — W': 'limit — W',
     '基准': 'stock', '· 负载饱和': '· saturated', '· 压力偏高': '· high pressure',
+    '· 温度探头无新读数': '· no fresh probe reading',
 
     /* system block, one row per card (2026-11-03) */
     '整机': 'Whole box', 'CPU、内存与全部显卡': 'CPU, RAM & all GPUs',

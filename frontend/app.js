@@ -620,6 +620,10 @@ function cardSpec(key, label, options) {
     // INLINE in its label row — used by the 已生成 card so a slot row needs
     // no separate title line and no reserved placeholder (2026-10-19).
     tag: !!opts.tag,
+    // A second line under the card head (the CPU temperature reading, v1.32);
+    // the value is written by paintCards from value.subText every frame.
+    sub: !!opts.sub,
+    subLabel: opts.subLabel || '',
   };
 }
 
@@ -694,6 +698,9 @@ function buildCards(container, specs) {
           (spec.tip ? '<span class="tip" tabindex="0" data-tip="' + esc(spec.tip) + '">i</span>' : '') +
           '<span class="card-value" data-role="value">—</span>' +
         '</div>' +
+        (spec.sub ? '<div class="card-sub">' +
+          '<span class="card-sub-label">' + esc(spec.subLabel || 'CPU 温度') + '</span>' +
+          '<span class="card-sub-value" data-role="sub">—</span></div>' : '') +
         (spec.spark ? '<div class="card-visual">' +
           '<canvas class="spark" data-role="spark"></canvas>' +
           '</div>' : '') +
@@ -717,6 +724,7 @@ function buildCards(container, specs) {
       label: spec.label,
       horizontal: spec.barDir === 'h',
       tag: root.querySelector('[data-role="tag"]'),
+      sub: root.querySelector('[data-role="sub"]'),
       foot: root.querySelector('[data-role="foot"]'),
       // The info icon next to the label; its tooltip now also carries the live
       // foot text, so hovering one icon explains the metric AND shows the
@@ -741,6 +749,15 @@ function paintCards(refs, values) {
   refs.forEach(function (ref, key) {
     const value = values[key] || {};
     if (ref.foot) ref.foot.textContent = value.foot || '';
+    // The second line of a spec.sub card (the CPU temperature reading): text
+    // assigned unconditionally every frame, so a probe that goes stale flips
+    // back to the em-dash by itself.  Threshold colours stay reserved for the
+    // documented temperature thresholds (75/83), same as the GPU temp card.
+    if (ref.sub) {
+      ref.sub.textContent = value.subText || '—';
+      ref.sub.className = 'card-sub-value' +
+        (value.subClass ? ' ' + value.subClass : '');
+    }
     if (ref.value) {
       ref.value.innerHTML = esc(value.text) +
         (value.unit ? '<span class="card-unit">' + esc(value.unit) + '</span>' : '');
@@ -1982,9 +1999,12 @@ const GPU_SYS_SPECS = [
 const HOST_SYS_SPECS = [
   cardSpec('cpu', 'CPU 负载', {
     bar: true,
+    sub: true,
     tip: 'GetSystemTimes 两次采样差分算出的整机 CPU 占用。' +
       'Windows 的 kernel time 已经包含 idle，所以忙碌比是 (kernel + user − idle) ÷ (kernel + user)。' +
-      '这是整机总负载，不是单个核心。',
+      '这是整机总负载，不是单个核心。' +
+      '第二行是 CPU 封装温度，来自 CpuTempProbe 探头（LibreHardwareMonitor DLL 直读，5 秒一轮）；' +
+      '读数超过 10 秒未更新时显示 —，不当真实值。',
   }),
   cardSpec('commit', '提交内存', {
     bar: true,
@@ -2367,6 +2387,15 @@ function hostCardValues(host) {
   const cpuLoad = host.available ? cpu.load_pct : null;
   const commitRatio = host.available ? memory.commit_ratio : null;
   const commitTight = (commitRatio || 0) > 0.9;
+  // The probe's own freshness gate decides availability (system.py); a stale
+  // or missing reading shows the em-dash, never the old value as if real.
+  const cpuTemp = host.available && cpu.temperature && cpu.temperature.available
+    ? cpu.temperature.package_c : null;
+  const cpuTempShown = typeof cpuTemp === 'number'
+    ? (cpuTemp % 1 === 0 ? String(cpuTemp) : cpuTemp.toFixed(1)) + ' °C'
+    : '—';
+  const cpuTempClass = typeof cpuTemp === 'number'
+    ? (cpuTemp >= 83 ? 'bad' : (cpuTemp >= 75 ? 'warn' : '')) : '';
 
   return {
     cpu: {
@@ -2375,8 +2404,11 @@ function hostCardValues(host) {
       barClass: host.available
         ? ((cpuLoad || 0) > 92 ? 'bad' : ((cpuLoad || 0) > 80 ? 'warn' : 't-h'))
         : '',
+      subText: host.available ? cpuTempShown : '—',
+      subClass: host.available ? cpuTempClass : '',
       foot: host.available
-        ? '基准 ' + countText(cpu.max_mhz) + ' MHz' + ((cpuLoad || 0) > 92 ? ' · 负载饱和' : '')
+        ? '基准 ' + countText(cpu.max_mhz) + ' MHz' + ((cpuLoad || 0) > 92 ? ' · 负载饱和' : '') +
+          (cpuTemp === null ? ' · 温度探头无新读数' : '')
         : '系统采集不可用',
       series: seriesOf('host.cpu'),
       sparkOptions: {

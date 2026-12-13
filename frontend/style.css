@@ -2311,3 +2311,11 @@ body {
 /* PCIe 掉速标记：显卡在传输、链路却仍低于额定档位时，行首那串转琥珀色。
    选择器比尾部 re-style 里的 .sys-meta 更具体，追加即生效，不必回改原规则。 */
 .sys-meta.warn { color: var(--warn); font-weight: 600; }
+
+/* CPU 温度第二行（CpuTempProbe 探头读数，v1.32）：卡头下面的一行小字，
+   探头无新读数时值显示 — 并由脚注说明；阈值色沿用温度 documented 阈值 75/83。 */
+.card-sub { display: flex; gap: 6px; align-items: baseline; font-size: 11px; line-height: 1.4; padding: 1px 2px 0; }
+.card-sub-label { color: var(--muted); }
+.card-sub-value { font-variant-numeric: tabular-nums; }
+.card-sub-value.warn { color: var(--warn); font-weight: 600; }
+.card-sub-value.bad { color: var(--bad); font-weight: 600; }
